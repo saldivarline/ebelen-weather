@@ -1,0 +1,676 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<title>BloomSense — ESP32 Weather Monitor</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"/>
+<link href="https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@0,400;0,600;0,700;1,400&family=DM+Sans:wght@300;400;500;600&family=DM+Mono:wght@300;400;500&display=swap" rel="stylesheet"/>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.0/chart.umd.min.js"></script>
+<style>
+  :root {
+    --bg0: #080510;
+    --bg1: #0f0a1c;
+    --panel: rgba(18,12,30,0.96);
+    --panel-inner: rgba(10,6,20,0.7);
+    --border: rgba(232,121,184,0.14);
+    --border-glow: rgba(232,121,184,0.42);
+    --rose: #e879b8;
+    --rose2: #f0a8d0;
+    --lavender: #c084fc;
+    --lavender2: #ddb6ff;
+    --gold: #fbbf24;
+    --gold2: #fde68a;
+    --mint: #86efac;
+    --red: #fb7185;
+    --text: #eedde8;
+    --text-dim: rgba(210,180,220,0.42);
+    --display: 'Playfair Display', serif;
+    --body: 'DM Sans', sans-serif;
+    --mono: 'DM Mono', monospace;
+    --radius: 20px;
+    --glow-rose: 0 0 28px rgba(232,121,184,0.22),0 0 70px rgba(232,121,184,0.06);
+    --glow-lav: 0 0 28px rgba(192,132,252,0.22),0 0 70px rgba(192,132,252,0.06);
+  }
+  *,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
+  html{scroll-behavior:smooth}
+  body{background:var(--bg0);color:var(--text);font-family:var(--body);font-size:15px;min-height:100vh;overflow-x:hidden;}
+
+  body::before{
+    content:'';position:fixed;inset:0;pointer-events:none;z-index:0;
+    background:
+      radial-gradient(ellipse 70% 55% at 15% 15%,rgba(192,132,252,0.07) 0%,transparent 65%),
+      radial-gradient(ellipse 60% 55% at 85% 85%,rgba(232,121,184,0.07) 0%,transparent 65%);
+  }
+  body::after{
+    content:'';position:fixed;inset:0;pointer-events:none;z-index:0;
+    background-image:radial-gradient(circle,rgba(232,121,184,0.035) 1px,transparent 1px);
+    background-size:30px 30px;
+  }
+
+  /* ── TOPBAR ── */
+  #topbar{
+    position:sticky;top:0;z-index:100;
+    display:flex;align-items:center;justify-content:space-between;
+    padding:0 32px;height:62px;
+    background:rgba(8,5,16,0.92);border-bottom:1px solid var(--border);backdrop-filter:blur(18px);
+  }
+  .logo{display:flex;align-items:center;gap:13px;}
+  .logo-icon{
+    width:36px;height:36px;background:linear-gradient(135deg,var(--rose),var(--lavender));
+    border-radius:11px;display:flex;align-items:center;justify-content:center;
+    animation:pulse-icon 3s ease-in-out infinite;
+  }
+  @keyframes pulse-icon{
+    0%,100%{box-shadow:0 0 10px rgba(232,121,184,0.3);}
+    50%{box-shadow:0 0 26px rgba(232,121,184,0.65),0 0 55px rgba(232,121,184,0.15);}
+  }
+  .logo-icon svg{fill:#fff;}
+  .logo-text{
+    font-family:var(--display);font-size:19px;font-weight:700;
+    background:linear-gradient(135deg,var(--rose2),var(--lavender2));
+    -webkit-background-clip:text;-webkit-text-fill-color:transparent;background-clip:text;
+  }
+  .logo-sub{font-family:var(--mono);font-size:9px;color:var(--text-dim);letter-spacing:2px;margin-top:1px;}
+  .topbar-right{display:flex;align-items:center;gap:14px;}
+  #uptime{font-family:var(--mono);font-size:12px;color:var(--lavender2);letter-spacing:2px;}
+  .conn-badge{
+    display:flex;align-items:center;gap:6px;font-family:var(--mono);font-size:10px;
+    padding:6px 14px;border:1px solid rgba(134,239,172,0.35);border-radius:20px;
+    color:var(--mint);background:rgba(134,239,172,0.07);
+  }
+  .conn-dot{width:6px;height:6px;border-radius:50%;background:var(--mint);animation:blink 1.4s ease-in-out infinite;}
+  @keyframes blink{0%,100%{opacity:1;}50%{opacity:.2;}}
+  .sync-btn{
+    font-family:var(--mono);font-size:10px;letter-spacing:1px;
+    padding:7px 18px;border:1px solid var(--border-glow);border-radius:20px;
+    background:rgba(232,121,184,0.08);color:var(--rose2);cursor:pointer;transition:all .2s;
+  }
+  .sync-btn:hover{background:rgba(232,121,184,0.18);box-shadow:var(--glow-rose);}
+
+  #main{position:relative;z-index:1;padding:28px 32px;max-width:1600px;margin:0 auto;}
+
+  /* ── STAT CARDS ROW ── */
+  .stat-row{display:grid;grid-template-columns:1fr 1fr 1fr;gap:18px;margin-bottom:20px;}
+  @media(max-width:900px){.stat-row{grid-template-columns:1fr 1fr;}}
+  @media(max-width:560px){.stat-row{grid-template-columns:1fr;}}
+
+  .stat-card{
+    background:var(--panel);border:1px solid var(--border);border-radius:var(--radius);
+    padding:24px 26px 0;position:relative;overflow:hidden;
+    display:flex;flex-direction:column;transition:border-color .3s,box-shadow .3s;
+  }
+  .stat-card:hover{border-color:rgba(232,121,184,0.28);box-shadow:0 10px 50px rgba(0,0,0,0.45);}
+  .stat-card::before{
+    content:'';position:absolute;top:0;left:0;right:0;height:2px;opacity:.6;
+  }
+  .stat-card.temp-card::before{background:linear-gradient(90deg,transparent 10%,var(--rose) 45%,var(--lavender) 70%,transparent 90%);}
+  .stat-card.hum-card::before{background:linear-gradient(90deg,transparent 10%,var(--lavender) 45%,var(--rose) 70%,transparent 90%);}
+  .stat-card.ov-card::before{background:linear-gradient(90deg,transparent 10%,var(--rose2) 50%,transparent 90%);}
+  .stat-card::after{
+    content:'';position:absolute;inset:0;pointer-events:none;
+    background:radial-gradient(ellipse 80% 40% at 50% 0%,rgba(232,121,184,0.05),transparent 70%);
+  }
+
+  .card-label{font-family:var(--mono);font-size:9px;letter-spacing:3px;color:var(--text-dim);text-transform:uppercase;margin-bottom:10px;}
+
+  /* Big number */
+  .big-val-row{display:flex;align-items:flex-end;gap:4px;margin-bottom:14px;}
+  .big-val{font-size:60px;font-weight:700;line-height:1;letter-spacing:-2px;font-family:var(--display);}
+  .big-val.rose-val{background:linear-gradient(135deg,var(--rose2),var(--lavender2));-webkit-background-clip:text;-webkit-text-fill-color:transparent;background-clip:text;}
+  .big-val.lav-val{background:linear-gradient(135deg,var(--lavender),var(--rose2));-webkit-background-clip:text;-webkit-text-fill-color:transparent;background-clip:text;}
+  .big-unit{font-family:var(--mono);font-size:18px;color:var(--text-dim);margin-bottom:10px;}
+
+  /* Inline Max/Min/Avg */
+  .stat-inline{display:flex;align-items:center;gap:16px;margin-bottom:14px;flex-wrap:wrap;}
+  .stat-inline-item{display:flex;align-items:center;gap:4px;font-family:var(--body);font-size:12px;color:var(--text-dim);}
+  .si-val{font-weight:700;color:var(--text);}
+
+  /* Status pill */
+  .status-pill{
+    display:inline-flex;align-items:center;font-family:var(--mono);font-size:9px;letter-spacing:1.5px;
+    padding:4px 14px;border-radius:20px;border:1px solid;margin-bottom:16px;width:fit-content;
+  }
+  .sp-warm{color:var(--gold2);border-color:rgba(251,191,36,0.4);background:rgba(251,191,36,0.08);}
+  .sp-normal{color:var(--rose2);border-color:rgba(232,121,184,0.4);background:rgba(232,121,184,0.08);}
+  .sp-hot{color:var(--red);border-color:rgba(251,113,133,0.4);background:rgba(251,113,133,0.08);}
+
+  /* Mini sparkline flush to card bottom */
+  .mini-chart-wrap{height:72px;margin:0 -26px;flex-shrink:0;}
+  .mini-chart-wrap canvas{display:block;width:100%!important;height:72px!important;}
+
+  /* ── OVERVIEW CARD ── */
+  .ov-count-row{display:flex;align-items:baseline;gap:10px;margin-bottom:6px;}
+  .ov-count{
+    font-family:var(--display);font-size:60px;font-weight:700;line-height:1;
+    background:linear-gradient(135deg,var(--rose2),var(--lavender2));
+    -webkit-background-clip:text;-webkit-text-fill-color:transparent;background-clip:text;
+  }
+  .ov-count-label{font-family:var(--body);font-size:18px;color:var(--text-dim);}
+  .ov-meta{display:flex;align-items:center;gap:14px;margin-bottom:14px;flex-wrap:wrap;}
+  .ov-meta span{font-family:var(--body);font-size:12px;color:var(--text-dim);}
+  .ov-meta b{color:var(--text);font-weight:600;}
+  .device-pill{
+    display:inline-flex;align-items:center;gap:7px;font-family:var(--mono);font-size:9px;letter-spacing:1.5px;
+    padding:5px 14px;border-radius:20px;border:1px solid rgba(134,239,172,0.35);
+    background:rgba(134,239,172,0.07);color:var(--mint);margin-bottom:14px;width:fit-content;
+  }
+  .device-dot{width:6px;height:6px;border-radius:50%;background:var(--mint);animation:blink 1.4s ease-in-out infinite;}
+  .hi-panel{
+    background:var(--panel-inner);border:1px solid rgba(232,121,184,0.1);
+    border-radius:14px;padding:14px 18px;margin-bottom:24px;
+  }
+  .hi-label{font-family:var(--mono);font-size:9px;letter-spacing:2px;color:var(--text-dim);margin-bottom:6px;}
+  .hi-val{font-family:var(--display);font-size:28px;font-weight:700;color:var(--gold);letter-spacing:-0.5px;}
+
+  /* ── LARGE CHARTS ── */
+  .chart-row{display:grid;grid-template-columns:1fr 1fr;gap:18px;margin-bottom:20px;}
+  @media(max-width:700px){.chart-row{grid-template-columns:1fr;}}
+
+  .chart-card{
+    background:var(--panel);border:1px solid var(--border);border-radius:var(--radius);
+    padding:24px 26px;position:relative;overflow:hidden;transition:border-color .3s,box-shadow .3s;
+  }
+  .chart-card:hover{border-color:rgba(232,121,184,0.25);box-shadow:0 10px 50px rgba(0,0,0,0.4);}
+  .chart-card::before{content:'';position:absolute;top:0;left:0;right:0;height:2px;opacity:.55;}
+  .chart-card.temp-chart::before{background:linear-gradient(90deg,transparent 10%,var(--rose) 45%,var(--lavender) 75%,transparent 90%);}
+  .chart-card.hum-chart::before{background:linear-gradient(90deg,transparent 10%,var(--lavender) 45%,var(--rose) 75%,transparent 90%);}
+
+  .chart-hdr{display:flex;align-items:flex-start;justify-content:space-between;margin-bottom:4px;}
+  .chart-title{font-family:var(--display);font-size:17px;font-weight:600;color:var(--text);}
+  .chart-sub{font-family:var(--body);font-size:12px;color:var(--text-dim);margin-top:2px;}
+  .chart-tabs{display:flex;gap:6px;}
+  .ctab{
+    font-family:var(--mono);font-size:10px;letter-spacing:1px;
+    padding:5px 14px;border:1px solid var(--border);border-radius:20px;
+    background:transparent;color:var(--text-dim);cursor:pointer;transition:all .15s;
+  }
+  .ctab.active,.ctab:hover{
+    background:linear-gradient(135deg,rgba(232,121,184,0.18),rgba(192,132,252,0.18));
+    border-color:var(--rose);color:var(--rose2);
+  }
+  .chart-canvas-wrap{height:220px;position:relative;margin-top:18px;}
+
+  /* ── SECTION HEADER ── */
+  .section-hdr{display:flex;align-items:center;gap:14px;margin-bottom:16px;}
+  .section-hdr h2{
+    font-family:var(--display);font-size:15px;font-weight:600;
+    background:linear-gradient(135deg,var(--rose2),var(--lavender2));
+    -webkit-background-clip:text;-webkit-text-fill-color:transparent;background-clip:text;
+  }
+  .section-hdr::after{content:'';flex:1;height:1px;background:linear-gradient(90deg,var(--border-glow),transparent);}
+  .section-tag{font-family:var(--mono);font-size:9px;letter-spacing:2px;color:var(--text-dim);padding:3px 10px;border:1px solid var(--border);border-radius:20px;background:rgba(232,121,184,0.04);}
+
+  /* ── LOGS ── */
+  .logs-card{background:var(--panel);border:1px solid var(--border);border-radius:var(--radius);padding:24px 26px;position:relative;overflow:hidden;}
+  .logs-card::before{content:'';position:absolute;top:0;left:0;right:0;height:2px;background:linear-gradient(90deg,transparent,var(--rose),var(--lavender),transparent);opacity:.5;}
+  .logs-hdr{display:flex;align-items:center;gap:12px;margin-bottom:22px;flex-wrap:wrap;}
+  .logs-hdr h3{font-family:var(--display);font-size:17px;font-weight:700;background:linear-gradient(135deg,var(--rose2),var(--lavender2));-webkit-background-clip:text;-webkit-text-fill-color:transparent;background-clip:text;}
+  .logs-search{
+    flex:1;min-width:160px;font-family:var(--body);font-size:12px;
+    background:rgba(232,121,184,0.05);border:1.5px solid rgba(232,121,184,0.18);border-radius:30px;
+    padding:9px 20px;color:var(--text);outline:none;transition:all .25s;
+  }
+  .logs-search::placeholder{color:var(--text-dim);}
+  .logs-search:focus{border-color:var(--rose);background:rgba(232,121,184,0.09);box-shadow:0 0 0 3px rgba(232,121,184,0.1);}
+  .export-btn{
+    font-family:var(--body);font-size:11px;font-weight:500;
+    padding:9px 22px;border:none;border-radius:30px;
+    background:linear-gradient(135deg,var(--rose),var(--lavender));
+    color:#fff;cursor:pointer;transition:all .25s;white-space:nowrap;
+    box-shadow:0 4px 18px rgba(232,121,184,0.3);
+  }
+  .export-btn:hover{transform:translateY(-2px);box-shadow:0 8px 28px rgba(232,121,184,0.45);}
+
+  /* ── TABLE ── */
+  .table-wrap{overflow-x:auto;border-radius:16px;border:1.5px solid rgba(232,121,184,0.13);box-shadow:0 8px 40px rgba(0,0,0,0.3),inset 0 1px 0 rgba(255,255,255,0.02);}
+  table{width:100%;border-collapse:collapse;}
+  thead{background:linear-gradient(135deg,rgba(232,121,184,0.2) 0%,rgba(192,132,252,0.16) 100%);}
+  thead tr{border-bottom:1.5px solid rgba(232,121,184,0.2);}
+  th{font-family:var(--body);font-size:10px;font-weight:600;letter-spacing:1.5px;color:var(--rose2);text-align:left;padding:15px 18px;text-transform:uppercase;white-space:nowrap;}
+  th:first-child{padding-left:22px;}
+  th:last-child{padding-right:22px;}
+  th .th-icon{margin-right:5px;opacity:.7;font-style:normal;}
+  tbody tr{border-bottom:1px solid rgba(232,121,184,0.06);transition:all .2s;}
+  tbody tr:last-child{border-bottom:none;}
+  tbody tr:nth-child(odd) td{background:rgba(232,121,184,0.04);}
+  tbody tr:nth-child(even) td{background:rgba(192,132,252,0.04);}
+  tbody tr td:first-child{border-left:3px solid transparent;padding-left:20px;}
+  tbody tr:nth-child(odd) td:first-child{border-left-color:rgba(232,121,184,0.4);}
+  tbody tr:nth-child(even) td:first-child{border-left-color:rgba(192,132,252,0.4);}
+  tbody tr:hover td{background:rgba(232,121,184,0.1)!important;}
+  tbody tr:hover td:first-child{border-left-color:var(--rose)!important;}
+  tbody tr.new-row td{animation:fadeRow 1s ease;}
+  @keyframes fadeRow{0%{background:rgba(232,121,184,0.2)!important;}100%{}}
+  td{font-family:var(--body);font-size:12px;color:var(--text);padding:13px 18px;white-space:nowrap;vertical-align:middle;}
+  td:last-child{padding-right:22px;}
+  td.col-temp{color:var(--gold);font-weight:600;}
+  td.col-hum{color:var(--lavender2);font-weight:600;}
+  td.col-hi{color:var(--rose2);font-weight:600;}
+  td.col-ts{color:var(--text-dim);font-size:11px;}
+  .row-num{
+    display:inline-flex;align-items:center;justify-content:center;
+    min-width:28px;height:22px;padding:0 7px;border-radius:30px;
+    background:linear-gradient(135deg,rgba(232,121,184,0.18),rgba(192,132,252,0.18));
+    border:1px solid rgba(232,121,184,0.28);color:var(--rose2);font-size:10px;font-weight:600;font-family:var(--mono);
+  }
+  .status-badge{font-family:var(--mono);font-size:8px;letter-spacing:1px;padding:3px 9px;border-radius:20px;border:1px solid;}
+  .sb-warm{color:var(--gold2);border-color:rgba(251,191,36,0.4);background:rgba(251,191,36,0.08);}
+  .sb-normal{color:var(--rose2);border-color:rgba(232,121,184,0.4);background:rgba(232,121,184,0.08);}
+  .sb-hot{color:var(--red);border-color:rgba(251,113,133,0.4);background:rgba(251,113,133,0.08);}
+
+  /* ── PAGINATION ── */
+  .pagination{display:flex;align-items:center;gap:10px;margin-top:16px;justify-content:flex-end;}
+  .pg-btn{font-family:var(--mono);font-size:9px;letter-spacing:1px;padding:6px 16px;border:1px solid var(--border);border-radius:20px;background:transparent;color:var(--text-dim);cursor:pointer;transition:all .15s;}
+  .pg-btn:hover:not(:disabled){border-color:var(--rose);color:var(--rose2);}
+  .pg-btn:disabled{opacity:.3;cursor:default;}
+  .pg-info{font-family:var(--mono);font-size:9px;color:var(--text-dim);letter-spacing:1px;}
+
+  /* ── TOAST ── */
+  #toast{
+    position:fixed;bottom:28px;right:28px;z-index:999;
+    font-family:var(--mono);font-size:11px;letter-spacing:1px;
+    padding:14px 22px;border:1px solid var(--border-glow);border-radius:16px;
+    background:rgba(8,5,16,0.97);color:var(--rose2);
+    transform:translateY(80px);opacity:0;transition:all .3s;
+    backdrop-filter:blur(12px);box-shadow:var(--glow-rose);
+  }
+  #toast.show{transform:translateY(0);opacity:1;}
+  #toast.error{border-color:var(--red);color:var(--red);}
+
+  ::-webkit-scrollbar{width:4px;height:4px;}
+  ::-webkit-scrollbar-track{background:var(--bg1);}
+  ::-webkit-scrollbar-thumb{background:rgba(232,121,184,0.3);border-radius:4px;}
+
+  @media(max-width:700px){
+    #topbar{padding:0 16px;}
+    #main{padding:16px;}
+    .ov-count,.big-val{font-size:44px;}
+  }
+</style>
+</head>
+<body>
+
+<header id="topbar">
+  <div class="logo">
+    <div class="logo-icon">
+      <svg width="20" height="20" viewBox="0 0 24 24"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-1 14H9V8h2v8zm4 0h-2V8h2v8z"/></svg>
+    </div>
+    <div>
+      <div class="logo-text">BloomSense LALANG</div>
+      <div class="logo-sub">ESP32 · DHT11 · LIVE MONITOR</div>
+    </div>
+  </div>
+  <div class="topbar-right">
+    <span id="uptime">00:00:00</span>
+    <div class="conn-badge"><div class="conn-dot"></div><span id="conn-text">CONNECTED</span></div>
+    <button class="sync-btn" onclick="fetchData()">↻ Sync</button>
+  </div>
+</header>
+
+<main id="main">
+
+  <!-- TOP STAT CARDS -->
+  <div class="stat-row">
+
+    <!-- TEMPERATURE -->
+    <div class="stat-card temp-card">
+      <div class="card-label">🌡 Temperature</div>
+      <div class="big-val-row">
+        <span class="big-val rose-val" id="temp-val">--.-</span>
+        <span class="big-unit">°C</span>
+      </div>
+      <div class="stat-inline">
+        <div class="stat-inline-item"><span>↑ Max:</span>&nbsp;<span class="si-val" id="t-max">--</span></div>
+        <div class="stat-inline-item"><span>↓ Min:</span>&nbsp;<span class="si-val" id="t-min">--</span></div>
+        <div class="stat-inline-item"><span>≈ Avg:</span>&nbsp;<span class="si-val" id="t-avg">--</span></div>
+      </div>
+      <div class="status-pill sp-normal" id="temp-status-pill">WARM</div>
+      <div class="mini-chart-wrap"><canvas id="miniTempChart"></canvas></div>
+    </div>
+
+    <!-- HUMIDITY -->
+    <div class="stat-card hum-card">
+      <div class="card-label">💧 Humidity</div>
+      <div class="big-val-row">
+        <span class="big-val lav-val" id="hum-val">--.-</span>
+        <span class="big-unit">%</span>
+      </div>
+      <div class="stat-inline">
+        <div class="stat-inline-item"><span>↑ Max:</span>&nbsp;<span class="si-val" id="h-max">--</span></div>
+        <div class="stat-inline-item"><span>↓ Min:</span>&nbsp;<span class="si-val" id="h-min">--</span></div>
+        <div class="stat-inline-item"><span>≈ Avg:</span>&nbsp;<span class="si-val" id="h-avg">--</span></div>
+      </div>
+      <div class="status-pill sp-normal" id="hum-status-pill">NORMAL</div>
+      <div class="mini-chart-wrap"><canvas id="miniHumChart"></canvas></div>
+    </div>
+
+    <!-- READINGS OVERVIEW -->
+    <div class="stat-card ov-card">
+      <div class="card-label">✦ Readings</div>
+      <div class="ov-count-row">
+        <span class="ov-count" id="ov-count">--</span>
+        <span class="ov-count-label">Total</span>
+      </div>
+      <div class="ov-meta">
+        <span>Last: <b id="ov-sync">--</b></span>
+        <span>Interval: <b id="ov-interval">10s</b></span>
+      </div>
+      <div class="device-pill"><div class="device-dot"></div>DEVICE ONLINE</div>
+      <div class="hi-panel">
+        <div class="hi-label">🌸 HEAT INDEX</div>
+        <div class="hi-val" id="ov-hi">-- °C</div>
+      </div>
+    </div>
+
+  </div>
+
+  <!-- LARGE CHARTS -->
+  <div class="chart-row">
+    <div class="chart-card temp-chart">
+      <div class="chart-hdr">
+        <div>
+          <div class="chart-title">Temperature Over Time</div>
+          <div class="chart-sub">Live readings from DHT11 sensor</div>
+        </div>
+        <div class="chart-tabs">
+          <button class="ctab active" onclick="setWindow('temp',30,this)">30</button>
+          <button class="ctab" onclick="setWindow('temp',60,this)">60</button>
+          <button class="ctab" onclick="setWindow('temp',100,this)">100</button>
+        </div>
+      </div>
+      <div class="chart-canvas-wrap"><canvas id="tempChart"></canvas></div>
+    </div>
+    <div class="chart-card hum-chart">
+      <div class="chart-hdr">
+        <div>
+          <div class="chart-title">Humidity Over Time</div>
+          <div class="chart-sub">Relative humidity percentage</div>
+        </div>
+        <div class="chart-tabs">
+          <button class="ctab active" onclick="setWindow('hum',30,this)">30</button>
+          <button class="ctab" onclick="setWindow('hum',60,this)">60</button>
+          <button class="ctab" onclick="setWindow('hum',100,this)">100</button>
+        </div>
+      </div>
+      <div class="chart-canvas-wrap"><canvas id="humChart"></canvas></div>
+    </div>
+  </div>
+
+  <!-- LOGS TABLE -->
+  <div class="section-hdr">
+    <h2>Sensor Logs & History</h2>
+    <span class="section-tag">HISTORICAL</span>
+  </div>
+
+  <div class="logs-card">
+    <div class="logs-hdr">
+      <h3>Recent Readings</h3>
+      <input class="logs-search" type="text" placeholder="🔍  Search by date, temperature…" id="search-input" oninput="filterTable()"/>
+      <button class="export-btn" onclick="exportCSV()">⬇ Export CSV</button>
+    </div>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th><i class="th-icon">✦</i>#</th>
+            <th><i class="th-icon">🕐</i>Timestamp</th>
+            <th><i class="th-icon">🌡</i>Temperature</th>
+            <th><i class="th-icon">💧</i>Humidity</th>
+            <th><i class="th-icon">🌸</i>Heat Index</th>
+            <th><i class="th-icon">✦</i>Status</th>
+          </tr>
+        </thead>
+        <tbody id="log-tbody"></tbody>
+      </table>
+    </div>
+    <div class="pagination">
+      <button class="pg-btn" id="pg-prev" onclick="changePage(-1)" disabled>← Prev</button>
+      <span class="pg-info" id="pg-info">Page 1 of 1</span>
+      <button class="pg-btn" id="pg-next" onclick="changePage(1)" disabled>Next →</button>
+    </div>
+  </div>
+
+</main>
+<div id="toast"></div>
+
+<script>
+const SUPABASE_URL='https://aelomlvoscltbhjadfcn.supabase.co';
+const SUPABASE_KEY='eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImFlbG9tbHZvc2NsdGJoamFkZmNuIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzU4MzkxMDcsImV4cCI6MjA5MTQxNTEwN30.euHklkVbwPzuWPnk_aGE8LjITL1njhLxgLPCchSbM1M';
+const TABLE='sensor_readings';
+const FETCH_INTERVAL_MS=5000;
+
+let allReadings=[],filteredReadings=[];
+let page=1;
+const PAGE_SIZE=20;
+let tempWindow=30,humWindow=30;
+let tempChart,humChart,miniTempChart,miniHumChart;
+let startTime=Date.now();
+
+window.addEventListener('DOMContentLoaded',()=>{
+  initCharts();fetchData();
+  setInterval(fetchData,FETCH_INTERVAL_MS);
+  setInterval(updateUptime,1000);updateUptime();
+});
+
+function updateUptime(){
+  const s=Math.floor((Date.now()-startTime)/1000);
+  const h=String(Math.floor(s/3600)).padStart(2,'0');
+  const m=String(Math.floor((s%3600)/60)).padStart(2,'0');
+  const sc=String(s%60).padStart(2,'0');
+  document.getElementById('uptime').textContent=`${h}:${m}:${sc}`;
+}
+
+function toast(msg,isError=false){
+  const t=document.getElementById('toast');
+  t.textContent=msg;t.className=isError?'error show':'show';
+  setTimeout(()=>t.className='',2500);
+}
+
+async function fetchData(){
+  try{
+    const res=await fetch(`${SUPABASE_URL}/rest/v1/${TABLE}?select=*&order=created_at.desc&limit=500`,
+      {headers:{apikey:SUPABASE_KEY,Authorization:`Bearer ${SUPABASE_KEY}`}});
+    if(!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data=await res.json();
+    const prev=allReadings.length;
+    allReadings=data.reverse();
+    const isNew=allReadings.length>prev;
+    updateGauges(allReadings);updateCharts(allReadings);filterTable();
+    document.getElementById('ov-sync').textContent=new Date().toLocaleTimeString();
+    if(isNew&&prev>0) toast('✦ New data received');
+  }catch(e){
+    document.getElementById('conn-text').textContent='OFFLINE';
+    toast('Connection error — retrying…',true);console.error(e);
+  }
+}
+
+function heatIndex(t,h){
+  if(t<27) return t;
+  return -8.78469475556+1.61139411*t+2.33854883889*h
+    -0.14611605*t*h-0.012308094*t*t-0.0164248277778*h*h
+    +0.002211732*t*t*h+0.00072546*t*h*h-0.000003582*t*t*h*h;
+}
+function tempStatus(t){
+  if(t>=35) return ['HOT','sb-hot','sp-hot'];
+  if(t>=30) return ['WARM','sb-warm','sp-warm'];
+  return ['NORMAL','sb-normal','sp-normal'];
+}
+function humStatus(h){
+  if(h>80) return ['HIGH','sb-hot','sp-hot'];
+  if(h<30) return ['DRY','sb-warm','sp-warm'];
+  return ['NORMAL','sb-normal','sp-normal'];
+}
+function setText(id,val){const el=document.getElementById(id);if(el)el.textContent=val;}
+function avg(arr){return arr.reduce((a,b)=>a+b,0)/arr.length;}
+
+function updateGauges(data){
+  if(!data.length) return;
+  const latest=data[data.length-1];
+  const t=parseFloat(latest.temperature),h=parseFloat(latest.humidity);
+  const hi=heatIndex(t,h);
+  const temps=data.map(d=>parseFloat(d.temperature));
+  const hums=data.map(d=>parseFloat(d.humidity));
+
+  setText('temp-val',t.toFixed(1));setText('hum-val',h.toFixed(1));
+  setText('t-max',`${Math.max(...temps).toFixed(1)}°C`);
+  setText('t-min',`${Math.min(...temps).toFixed(1)}°C`);
+  setText('t-avg',`${avg(temps).toFixed(1)}°C`);
+  setText('h-max',`${Math.max(...hums).toFixed(1)}%`);
+  setText('h-min',`${Math.min(...hums).toFixed(1)}%`);
+  setText('h-avg',`${avg(hums).toFixed(1)}%`);
+  setText('ov-count',data.length);
+  setText('ov-hi',`${hi.toFixed(1)} °C`);
+
+  const [tLabel,,tPillCls]=tempStatus(t);
+  const tpill=document.getElementById('temp-status-pill');
+  tpill.className=`status-pill ${tPillCls}`;tpill.textContent=tLabel;
+
+  const [hLabel,,hPillCls]=humStatus(h);
+  const hpill=document.getElementById('hum-status-pill');
+  hpill.className=`status-pill ${hPillCls}`;hpill.textContent=hLabel;
+}
+
+function fmtTime(ts){return new Date(ts).toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit',second:'2-digit'});}
+
+const tooltipCfg={backgroundColor:'rgba(8,5,16,0.97)',titleFont:{family:'DM Mono',size:10},bodyFont:{family:'DM Mono',size:11},borderColor:'rgba(232,121,184,0.3)',borderWidth:1};
+const gridColor='rgba(232,121,184,0.05)';
+const tickColor='rgba(210,180,220,0.35)';
+
+function initCharts(){
+  // Mini sparklines
+  const mtCtx=document.getElementById('miniTempChart').getContext('2d');
+  const mtGrad=mtCtx.createLinearGradient(0,0,0,72);
+  mtGrad.addColorStop(0,'rgba(232,121,184,0.4)');mtGrad.addColorStop(1,'rgba(232,121,184,0)');
+  miniTempChart=new Chart(mtCtx,{type:'line',
+    data:{labels:[],datasets:[{data:[],borderColor:'#e879b8',backgroundColor:mtGrad,borderWidth:1.5,fill:true,tension:.4,pointRadius:0}]},
+    options:{responsive:true,maintainAspectRatio:false,animation:{duration:300},
+      plugins:{legend:{display:false},tooltip:{enabled:false}},
+      scales:{x:{display:false},y:{display:false}}}});
+
+  const mhCtx=document.getElementById('miniHumChart').getContext('2d');
+  const mhGrad=mhCtx.createLinearGradient(0,0,0,72);
+  mhGrad.addColorStop(0,'rgba(192,132,252,0.4)');mhGrad.addColorStop(1,'rgba(192,132,252,0)');
+  miniHumChart=new Chart(mhCtx,{type:'line',
+    data:{labels:[],datasets:[{data:[],borderColor:'#c084fc',backgroundColor:mhGrad,borderWidth:1.5,fill:true,tension:.4,pointRadius:0}]},
+    options:{responsive:true,maintainAspectRatio:false,animation:{duration:300},
+      plugins:{legend:{display:false},tooltip:{enabled:false}},
+      scales:{x:{display:false},y:{display:false}}}});
+
+  // Main temp chart
+  const tCtx=document.getElementById('tempChart').getContext('2d');
+  const tGrad=tCtx.createLinearGradient(0,0,0,220);
+  tGrad.addColorStop(0,'rgba(232,121,184,0.3)');tGrad.addColorStop(1,'rgba(232,121,184,0)');
+  tempChart=new Chart(tCtx,{type:'line',
+    data:{labels:[],datasets:[{data:[],borderColor:'#e879b8',backgroundColor:tGrad,
+      borderWidth:2,fill:true,tension:.4,
+      pointRadius:3,pointBackgroundColor:'#e879b8',pointBorderColor:'transparent',
+      pointHoverRadius:6,pointHoverBackgroundColor:'#f0a8d0'}]},
+    options:{responsive:true,maintainAspectRatio:false,animation:{duration:400},
+      plugins:{legend:{display:false},tooltip:tooltipCfg},
+      scales:{
+        x:{ticks:{color:tickColor,font:{family:'DM Mono',size:9},maxTicksLimit:6,maxRotation:0},grid:{color:gridColor},border:{color:'transparent'}},
+        y:{ticks:{color:tickColor,font:{family:'DM Mono',size:9},callback:v=>`${v}°`},grid:{color:gridColor},border:{color:'transparent'},suggestedMin:20,suggestedMax:40}
+      }}});
+
+  // Main hum chart
+  const hCtx=document.getElementById('humChart').getContext('2d');
+  const hGrad=hCtx.createLinearGradient(0,0,0,220);
+  hGrad.addColorStop(0,'rgba(192,132,252,0.3)');hGrad.addColorStop(1,'rgba(192,132,252,0)');
+  humChart=new Chart(hCtx,{type:'line',
+    data:{labels:[],datasets:[{data:[],borderColor:'#c084fc',backgroundColor:hGrad,
+      borderWidth:2,fill:true,tension:.4,
+      pointRadius:3,pointBackgroundColor:'#c084fc',pointBorderColor:'transparent',
+      pointHoverRadius:6,pointHoverBackgroundColor:'#ddb6ff'}]},
+    options:{responsive:true,maintainAspectRatio:false,animation:{duration:400},
+      plugins:{legend:{display:false},tooltip:tooltipCfg},
+      scales:{
+        x:{ticks:{color:tickColor,font:{family:'DM Mono',size:9},maxTicksLimit:6,maxRotation:0},grid:{color:gridColor},border:{color:'transparent'}},
+        y:{ticks:{color:tickColor,font:{family:'DM Mono',size:9},callback:v=>`${v}%`},grid:{color:gridColor},border:{color:'transparent'},suggestedMin:0,suggestedMax:100}
+      }}});
+}
+
+function updateCharts(data){
+  if(!data.length) return;
+  const tSlice=data.slice(-tempWindow);
+  const hSlice=data.slice(-humWindow);
+  const mini=data.slice(-60);
+
+  miniTempChart.data.labels=mini.map(d=>fmtTime(d.created_at));
+  miniTempChart.data.datasets[0].data=mini.map(d=>parseFloat(d.temperature));
+  miniTempChart.update('none');
+
+  miniHumChart.data.labels=mini.map(d=>fmtTime(d.created_at));
+  miniHumChart.data.datasets[0].data=mini.map(d=>parseFloat(d.humidity));
+  miniHumChart.update('none');
+
+  tempChart.data.labels=tSlice.map(d=>fmtTime(d.created_at));
+  tempChart.data.datasets[0].data=tSlice.map(d=>parseFloat(d.temperature));
+  tempChart.update('none');
+
+  humChart.data.labels=hSlice.map(d=>fmtTime(d.created_at));
+  humChart.data.datasets[0].data=hSlice.map(d=>parseFloat(d.humidity));
+  humChart.update('none');
+}
+
+function setWindow(type,n,btn){
+  btn.closest('.chart-tabs').querySelectorAll('.ctab').forEach(b=>b.classList.remove('active'));
+  btn.classList.add('active');
+  if(type==='temp') tempWindow=n; else humWindow=n;
+  updateCharts(allReadings);
+}
+
+function filterTable(){
+  const q=document.getElementById('search-input').value.toLowerCase();
+  const reversed=[...allReadings].reverse();
+  filteredReadings=q?reversed.filter(r=>
+    fmtDate(r.created_at).toLowerCase().includes(q)||
+    String(r.temperature).includes(q)||String(r.humidity).includes(q)
+  ):reversed;
+  page=1;renderTable();
+}
+
+function fmtDate(ts){
+  return new Date(ts).toLocaleString('en-US',{month:'numeric',day:'numeric',year:'numeric',hour:'2-digit',minute:'2-digit',second:'2-digit'});
+}
+
+function renderTable(){
+  const tbody=document.getElementById('log-tbody');
+  const total=filteredReadings.length;
+  const totalPages=Math.max(1,Math.ceil(total/PAGE_SIZE));
+  const slice=filteredReadings.slice((page-1)*PAGE_SIZE,page*PAGE_SIZE);
+  tbody.innerHTML=slice.map((r,i)=>{
+    const idx=total-(page-1)*PAGE_SIZE-i;
+    const t=parseFloat(r.temperature),h=parseFloat(r.humidity),hi=heatIndex(t,h);
+    const [ts,tsc]=tempStatus(t);const [hs,hsc]=humStatus(h);
+    return `<tr${i===0&&page===1?' class="new-row"':''}>
+      <td><span class="row-num">${idx}</span></td>
+      <td class="col-ts">${fmtDate(r.created_at)}</td>
+      <td class="col-temp">${t.toFixed(1)} °C</td>
+      <td class="col-hum">${h.toFixed(1)} %</td>
+      <td class="col-hi">${hi.toFixed(1)} °C</td>
+      <td><span class="status-badge ${tsc}">${ts}</span>&nbsp;<span class="status-badge ${hsc}">${hs}</span></td>
+    </tr>`;
+  }).join('');
+  document.getElementById('pg-info').textContent=`Page ${page} of ${totalPages}`;
+  document.getElementById('pg-prev').disabled=page<=1;
+  document.getElementById('pg-next').disabled=page>=totalPages;
+}
+
+function changePage(dir){page+=dir;renderTable();}
+
+function exportCSV(){
+  if(!allReadings.length){toast('No data to export',true);return;}
+  const header='Date & Time,Temperature (°C),Humidity (%),Heat Index (°C)\n';
+  const rows=[...allReadings].reverse().map(r=>{
+    const t=parseFloat(r.temperature),h=parseFloat(r.humidity);
+    return `${fmtDate(r.created_at)},${t.toFixed(2)},${h.toFixed(2)},${heatIndex(t,h).toFixed(2)}`;
+  });
+  const blob=new Blob([header+rows.join('\n')],{type:'text/csv'});
+  const a=document.createElement('a');a.href=URL.createObjectURL(blob);
+  a.download=`bloomsense_${Date.now()}.csv`;a.click();
+  toast('✦ CSV exported successfully');
+}
+</script>
+</body>
+</html>
